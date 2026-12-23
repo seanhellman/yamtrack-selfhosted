@@ -505,17 +505,21 @@
     // Patch the DOM to match `list`. Returns false when the change can't be made
     // in place (a row appeared, or the list emptied) — caller falls back to a
     // reload so the server renders it.
-    function apply(list) {
+    // `own` is the card whose mark this list answers. Any other card still
+    // .marking is waiting on its own answer, which this list may predate, so it
+    // is left alone: patching it would re-enable the button mid-save.
+    function apply(list, own) {
+      function waiting(card) { return card !== own && card.classList.contains('marking'); }
       var have = cards(), seen = {}, i, ep, k;
       if (!list.length) return Object.keys(have).length === 0;
       for (i = 0; i < list.length; i++) {
         ep = list[i]; k = keyOf(ep); seen[k] = true;
         if (!have[k]) return false;
-        updateCard(have[k], ep);
+        if (!waiting(have[k])) updateCard(have[k], ep);
       }
       Object.keys(have).forEach(function (key) {
-        if (seen[key]) return;
         var card = have[key];
+        if (seen[key] || waiting(card)) return;
         card.classList.add('leaving');
         setTimeout(function () { card.remove(); }, EXIT_MS);
       });
@@ -534,15 +538,20 @@
       card.classList.add('marking');
       fetch(form.action, {
         method: 'POST',
+        redirect: 'manual',
         headers: { 'X-Requested-With': 'fetch' },
         body: new FormData(form)
       }).then(function (r) {
+        // The app never redirects a fetch, so this is Cloudflare Access sending
+        // an expired session to its login page. Only a page load can follow it.
+        if (r.type === 'opaqueredirect') { location.reload(); return null; }
         return r.json().catch(function () { return {}; }).then(function (body) {
           return { ok: r.ok, body: body };
         });
       }).then(function (res) {
+        if (!res) return;   // reloading
         if (!res.ok || !res.body.ok) throw new Error(res.body.error || 'Request failed');
-        if (!res.body.episodes || !apply(res.body.episodes)) { location.reload(); return; }
+        if (!res.body.episodes || !apply(res.body.episodes, card)) { location.reload(); return; }
         flash('Marked watched.', 'success');
       }).catch(function (err) {
         card.classList.remove('marking');

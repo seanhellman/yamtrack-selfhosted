@@ -188,6 +188,24 @@ def mark_verification():
         check(f"verify: {why}", got == want, f"got {got}")
 
 
+def already_watched():
+    """The check that keeps a repeated tap from recording a second viewing."""
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "fixture.sqlite3")
+        uid = build(path)  # "gap" S1: E1 and E3 watched, E2 not
+        cases = [
+            ((uid, "tmdb", "gap", 1, 1), True, "a watched episode"),
+            ((uid, "tmdb", "gap", 1, 2), False, "an unwatched episode between two watched"),
+            ((uid, "tmdb", "gap", 2, 1), False, "the same episode of another season"),
+            ((uid, "tmdb", "early", 1, 1), False, "the same episode of another show"),
+            ((uid, "manual", "gap", 1, 1), False, "the same id from another source"),
+            ((uid + 1, "tmdb", "gap", 1, 1), False, "somebody else's viewing"),
+        ]
+        for args, want, why in cases:
+            got = queries.is_watched(path, *args)
+            check(f"watched: {why} -> {want}", got == want, f"got {got}")
+
+
 def _empty_returns_empty():
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "empty.sqlite3")
@@ -202,4 +220,5 @@ if __name__ == "__main__":
     guard("main", main)
     guard("badge_upgrades", badge_upgrades)
     guard("mark_verification", mark_verification)
+    guard("already_watched", already_watched)
     sys.exit(summary())

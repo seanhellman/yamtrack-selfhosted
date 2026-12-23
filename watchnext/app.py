@@ -1,5 +1,6 @@
 import logging
 import os
+import threading
 
 from flask import Flask, flash, get_flashed_messages, redirect, render_template, request, url_for
 
@@ -19,6 +20,10 @@ app = Flask(__name__)
 # Ephemeral key — only used to sign the flash-message cookie. A fresh key each
 # start just invalidates old flash cookies, which is harmless.
 app.secret_key = os.urandom(32)
+
+# Held across "is it already watched?" and the save, so two taps on the same
+# episode can't both pass the check.
+_mark_lock = threading.Lock()
 
 # When marking is enabled but no explicit Yamtrack username was given, default
 # it to the sole DB user so YAMTRACK_USERNAME can be left unset.
@@ -137,17 +142,32 @@ def mark_watched():
         media_id = request.form["media_id"]
         season_number = int(request.form["season_number"])
         episode_number = int(request.form["episode_number"])
-        yamtrack_client.mark_watched(
-            media_id, season_number, episode_number, request.form["source"]
-        )
+        source = request.form["source"]
+        with _mark_lock:
+            user_id = queries.resolve_user_id(DB_PATH, USERNAME)
+            # episode_save records another viewing every time it is called, so
+            # a repeated tap or a stale tab would log the episode twice.
+            if queries.is_watched(
+                DB_PATH, user_id, source, media_id, season_number, episode_number
+            ):
+                app.logger.info(
+                    "Already watched, not saved again: media %s S%sE%s",
+                    media_id,
+                    season_number,
+                    episode_number,
+                )
+            else:
+                yamtrack_client.mark_watched(
+                    media_id, season_number, episode_number, source
+                )
     except Exception as exc:
         app.logger.exception("mark_watched failed")
         # Falls back to the class name because an empty message would be falsy,
         # and every test below reads a falsy error as "it worked".
         error = str(exc) or type(exc).__name__
 
-    # episode_save answers 200 even when it saved nothing, so the list has the
-    # final say. → CODING_STANDARDS.md
+    # A redirect from episode_save doesn't prove anything was saved, so the list
+    # has the final say. → CODING_STANDARDS.md
     if not error:
         error = _unconfirmed(media_id, season_number, episode_number)
 
