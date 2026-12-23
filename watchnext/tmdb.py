@@ -17,14 +17,18 @@ A show's own facts — the network it airs on, whether it has finished, and whic
 episode aired last — need none of that machinery: one response answers all
 three, once. →
 docs/adr/0012-network-not-watch-providers.md.
+
+The page asks for its whole list in one call, get_list_facts, which runs those
+lookups side by side and stops waiting after _LIST_BUDGET.
 """
 
 import logging
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import date, datetime
-from typing import NamedTuple
+from typing import Iterable, NamedTuple
 
 import requests
 
@@ -32,7 +36,17 @@ logger = logging.getLogger(__name__)
 
 _API_TOKEN = os.environ.get("TMDB_API") or None
 _BASE_URL = "https://api.themoviedb.org/3"
-_TIMEOUT = 4  # seconds; keep the page snappy even if TMDB is slow
+_TIMEOUT = 4  # seconds, for one request
+
+# How long a page waits for all of its lookups together. _TIMEOUT alone doesn't
+# bound that: one request after another, a list of 20 cards against a TMDB that
+# hangs is 40 timeouts, or 160 seconds.
+_LIST_BUDGET = 3  # seconds
+
+# Few on purpose: TMDB rate-limits bursts, and a 429 costs a card its title until
+# the next render. Four is already enough to load a cold list well inside the
+# budget.
+_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="tmdb")
 
 SeasonKey = tuple[str, int]  # (series_id, season_number)
 EpisodeKey = tuple[str, int, int]  # (series_id, season_number, episode_number)
@@ -323,3 +337,46 @@ def get_show_facts(series_id: str) -> ShowFacts:
         return _show_cache[series_id]
     result = _fetch_show(series_id)
     return _NOTHING_KNOWN_SHOW if result is _TRANSIENT else result
+
+
+def get_list_facts(
+    wanted: Iterable[EpisodeKey],
+) -> dict[EpisodeKey, tuple[EpisodeFacts, ShowFacts]]:
+    """Both lookups for every episode on a page, in one bounded wait.
+
+    A lookup that misses the budget leaves its card with whatever is already
+    cached. One that has started still runs to its end and caches the answer, so
+    the next render has it; one that hasn't is dropped, or a TMDB that hangs
+    would build a longer queue with every page load."""
+    wanted = list(wanted)
+    if _API_TOKEN is None:
+        return {key: (_NOTHING_KNOWN, _NOTHING_KNOWN_SHOW) for key in wanted}
+
+    jobs = [_pool.submit(get_episode_facts, *key) for key in wanted]
+    # A show with two open seasons is on the list twice but asked about once.
+    jobs += [_pool.submit(get_show_facts, series_id)
+             for series_id in dict.fromkeys(key[0] for key in wanted)]
+    done, unfinished = wait(jobs, timeout=_LIST_BUDGET)
+    for job in unfinished:
+        job.cancel()
+    if unfinished:
+        logger.warning(
+            "TMDB budget of %ss spent with %s of %s lookups unfinished",
+            _LIST_BUDGET, len(unfinished), len(jobs),
+        )
+    for job in done:
+        # A future holds on to what it raised, so a bug would vanish unlogged.
+        if job.exception():
+            logger.error("TMDB lookup raised", exc_info=job.exception())
+
+    # Read back from the caches rather than the futures: every answer lands
+    # there, and it is also what an unfinished lookup falls back to.
+    return {
+        (series_id, season_number, episode_number): (
+            _episode_entry(
+                _season_cache.get((series_id, season_number)), episode_number
+            )[0],
+            _show_cache.get(series_id, _NOTHING_KNOWN_SHOW),
+        )
+        for series_id, season_number, episode_number in wanted
+    }

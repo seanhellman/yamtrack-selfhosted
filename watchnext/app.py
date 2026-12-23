@@ -42,21 +42,20 @@ def _add_tmdb_facts(episodes):
     label and drops the platform line) and the badge as the database wrote it."""
     if not tmdb.enabled():
         return
-    for ep in episodes:
-        if ep["source"] == "tmdb":
-            facts = tmdb.get_episode_facts(
-                ep["media_id"], ep["season_number"], ep["episode_number"]
-            )
-            # The show lookup answers the platform line and the SERIES FINALE
-            # upgrade from one cached response.
-            show = tmdb.get_show_facts(ep["media_id"])
-            ep["episode_title"] = facts.title
-            ep["badge"] = queries.upgrade_badge(
-                ep["badge"],
-                facts.episode_type,
-                show.is_series_finale(ep["season_number"], ep["episode_number"]),
-            )
-            ep["platform"] = show.network
+    eligible = {
+        (ep["media_id"], ep["season_number"], ep["episode_number"]): ep
+        for ep in episodes
+        if ep["source"] == "tmdb"
+    }
+    for key, (facts, show) in tmdb.get_list_facts(eligible).items():
+        ep = eligible[key]
+        ep["episode_title"] = facts.title
+        ep["badge"] = queries.upgrade_badge(
+            ep["badge"],
+            facts.episode_type,
+            show.is_series_finale(ep["season_number"], ep["episode_number"]),
+        )
+        ep["platform"] = show.network
 
 
 def _load_episodes():
