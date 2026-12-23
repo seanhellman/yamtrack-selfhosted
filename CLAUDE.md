@@ -30,12 +30,12 @@ Oracle Cloud "Always Free" ARM VM, live since 2026-07-07, reached through Cloudf
 
 - **`.env` exists only on the instance**, regenerated there directly and never transferred from the Mac. Holds `SECRET` and `URLS`, nothing else.
 - **The live DB exists only on the instance**, at `~/yamtrack/db/db.sqlite3`. `db/` is absent on the Mac; Compose would recreate it as an empty bind mount if the stack were ever run here.
-- **`backup.sh` runs on the Mac** and pulls a WAL-consistent, integrity-checked snapshot to `~/yamtrack-backups/`. It uses SQLite's online backup API over SSH rather than copying the file — a plain `scp db.sqlite3` would silently miss uncheckpointed `-wal` data. Still manual → [#1](https://github.com/seanhellman/yamtrack-selfhosted/issues/1).
+- **`backup.sh` runs on the Mac** and pulls a WAL-consistent, integrity-checked snapshot to `~/yamtrack-backups/`. It uses SQLite's online backup API over SSH rather than copying the file — a plain `scp db.sqlite3` would silently miss uncheckpointed `-wal` data. `deploy.sh` runs it before every deploy; otherwise still manual → [#1](https://github.com/seanhellman/yamtrack-selfhosted/issues/1).
 
 ## How code reaches the instance
 
 - **`~/yamtrack` is an HTTPS clone of the public repo** — no key, since the repo is public. Whatever merges to `main` is what the next deploy ships.
-- **`deploy.sh` runs on the Mac** and does the whole refresh over SSH: abort on a dirty tree → pull → run `watchnext/tests/` on the instance → rebuild → `up -d` → wait for `/api/episodes` to answer → print the deployed commit. Its comments carry the rest, including why it cannot run on the instance and the one command that must never be run there.
+- **`deploy.sh` runs on the Mac** and does the whole refresh over SSH: abort on a dirty tree → `backup.sh` → pull → run `watchnext/tests/` on the instance → rebuild → `up -d` → wait for `/api/episodes` to answer → print the deployed commit. Its comments carry the rest, including why it cannot run on the instance and the one command that must never be run there.
 
 ## Watch Next companion app (`watchnext/`)
 

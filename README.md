@@ -49,7 +49,7 @@ The image is pinned in `docker-compose.yml` (e.g. `ghcr.io/fuzzygrim/yamtrack:0.
 1. Check https://github.com/FuzzyGrim/Yamtrack/releases for the new version number (ghcr.io tags drop the `v` prefix, e.g. release `v0.25.3` → image tag `0.25.3`).
 2. Update the tag in `docker-compose.yml`.
 3. Push it, and wait for the **Tests** workflow to pass. Watch Next reads Yamtrack's database directly, so a bump can silently change its results; the workflow runs its queries against the new version — see [Tests](#tests).
-4. `./deploy.sh` to update the instance, or `docker compose up -d` when running locally.
+4. `./deploy.sh` to update the instance, or `docker compose up -d` when running locally. Yamtrack migrates its database when it starts, and going back to the old version does not undo that. `deploy.sh` takes a backup first; locally, stop the stack and copy `db/` yourself.
 
 ## Backup / restore
 
@@ -61,7 +61,7 @@ The image is pinned in `docker-compose.yml` (e.g. `ghcr.io/fuzzygrim/yamtrack:0.
 
 Takes a **transactionally consistent** snapshot of the live DB over SSH and drops a timestamped archive in `~/yamtrack-backups/`, verified with `PRAGMA integrity_check`. The app can stay running. The DB is WAL-mode, so this uses SQLite's online backup API rather than copying the file — a plain `scp` would silently miss transactions still sitting in the `-wal` sidecar.
 
-Runs are manual; scheduling them is not built yet.
+`deploy.sh` runs it before every update. Otherwise runs are manual; scheduling them is not built yet.
 
 ### Restore
 
@@ -97,7 +97,7 @@ To migrate existing data rather than starting fresh, stop the stack on the old h
 ./deploy.sh
 ```
 
-Pulls on the instance, runs the Watch Next tests there, rebuilds, restarts, and waits for Watch Next to return its list before reporting success — then prints the deployed commit, so `git log -1` on the instance answers "is it running what merged?". It refuses to run over unpushed local commits or a hand-edited instance checkout, and rolls the checkout back if a test fails.
+Backs up the live database, pulls on the instance, runs the Watch Next tests there, rebuilds, restarts, and waits for Watch Next to return its list before reporting success — then prints the deployed commit, so `git log -1` on the instance answers "is it running what merged?". It refuses to run over unpushed local commits or a hand-edited instance checkout, and rolls the checkout back if a test fails.
 
 ### Remote access
 

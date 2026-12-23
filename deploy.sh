@@ -4,7 +4,7 @@ set -euo pipefail
 # Refreshes the live Yamtrack stack from git, then rebuilds and restarts it.
 # Run from the Mac; every step happens over SSH.
 #
-# It runs here rather than on the instance because step 3 replaces the checkout's
+# It runs here rather than on the instance because step 4 replaces the checkout's
 # own files — a copy of this script running *there* would be rewritten underneath
 # itself mid-pull, and bash reads scripts incrementally.
 #
@@ -56,21 +56,27 @@ if [ -n "$dirty" ]; then
   exit 1
 fi
 
-# 3) Fast-forward only. The instance never merges; a diverged checkout is a
+# 3) Snapshot the live database first. Yamtrack migrates it every time it starts,
+#    and going back to the old image does not undo a migration; only a backup
+#    from before does. A failure stops the deploy here, with nothing changed yet.
+echo "==> Backing up"
+./backup.sh
+
+# 4) Fast-forward only. The instance never merges; a diverged checkout is a
 #    problem to look at, not one to resolve automatically.
 echo "==> Pulling"
 previous="$(remote 'git rev-parse HEAD')"
 remote 'git pull --ff-only'
 
-# 4) Gate the restart on the committed tests. Stdlib-only, no virtualenv; they
+# 5) Gate the restart on the committed tests. Stdlib-only, no virtualenv; they
 #    stub the network and build their own fixture DB, so they never touch the
 #    live one. That also means they can't see a schema change in a new Yamtrack
-#    version: CI checks that before the merge (watchnext/contract/), and step 6
+#    version: CI checks that before the merge (watchnext/contract/), and step 7
 #    asks the live app.
 #
 #    A failed gate rolls the checkout back, because the containers are still
 #    built from `$previous` — leaving HEAD ahead of them would make `git log -1`
-#    lie about what is running, which is the one thing step 7 promises it does.
+#    lie about what is running, which is the one thing step 8 promises it does.
 echo "==> Testing"
 if ! remote 'for t in watchnext/tests/test_*.py; do python3 "$t" || exit 1; done'; then
   remote "git reset --hard $previous"
@@ -78,7 +84,7 @@ if ! remote 'for t in watchnext/tests/test_*.py; do python3 "$t" || exit 1; done
   exit 1
 fi
 
-# 5) Rebuild every buildable service, unconditionally. Docker's layer cache
+# 6) Rebuild every buildable service, unconditionally. Docker's layer cache
 #    already makes a no-op build cheap; rebuilding only what looks changed is how
 #    a deploy silently skips the change you came to ship.
 echo "==> Building"
@@ -87,20 +93,20 @@ remote "$COMPOSE build"
 echo "==> Restarting"
 remote "$COMPOSE up -d"
 
-# 6) `up -d` returns once containers are *created*, not once they serve, and
+# 7) `up -d` returns once containers are *created*, not once they serve, and
 #    `restart: unless-stopped` turns a crash at startup into a silent loop. Poll
 #    until Watch Next actually returns its list, so a broken image, or a query
 #    that no longer fits Yamtrack's schema, fails the deploy rather than being
 #    reported as one.
 echo "==> Verifying"
 if ! remote "for i in \$(seq 1 20); do curl -fsS -o /dev/null $WATCHNEXT_URL && exit 0; sleep 1; done; exit 1"; then
-  echo "Error: Watch Next did not answer on $WATCHNEXT_URL after the restart." >&2
+  echo "Error: Watch Next did not return its list from $WATCHNEXT_URL after the restart." >&2
   remote "$COMPOSE ps" >&2
   remote "$COMPOSE logs --tail=30 watchnext" >&2
   exit 1
 fi
 
-# 7) End by stating what is now running, so the answer to "is the instance on
+# 8) End by stating what is now running, so the answer to "is the instance on
 #    what merged?" is this script's last line rather than a file comparison.
 echo
 echo "Deployed to $ORACLE_HOST:$REMOTE_DIR —"
