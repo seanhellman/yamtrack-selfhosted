@@ -73,6 +73,20 @@ WHERE oe.rn = 1
 ORDER BY oe.air_datetime ASC;
 """
 
+# A row in app_episode is one viewing, so any row at all means watched.
+_IS_WATCHED_SQL = """
+SELECT 1
+FROM app_episode we
+JOIN app_season s ON s.id = we.related_season_id
+JOIN app_item wi ON wi.id = we.item_id
+WHERE s.user_id = :user_id
+  AND wi.source = :source
+  AND wi.media_id = :media_id
+  AND wi.season_number = :season_number
+  AND wi.episode_number = :episode_number
+LIMIT 1;
+"""
+
 _SOLE_USER_SQL = "SELECT id, username FROM users_user"
 
 
@@ -166,6 +180,26 @@ def still_outstanding(episodes: list[dict], media_id, season_number: int,
         if str(ep["media_id"]) == str(media_id) and ep["season_number"] == season_number:
             return ep["episode_number"] == episode_number
     return False
+
+
+def is_watched(db_path: str, user_id: int, source: str, media_id,
+               season_number: int, episode_number: int) -> bool:
+    """Whether the user already has a viewing of this episode recorded."""
+    conn = _connect(db_path)
+    try:
+        row = conn.execute(
+            _IS_WATCHED_SQL,
+            {
+                "user_id": user_id,
+                "source": source,
+                "media_id": str(media_id),
+                "season_number": season_number,
+                "episode_number": episode_number,
+            },
+        ).fetchone()
+    finally:
+        conn.close()
+    return row is not None
 
 
 def get_outstanding_episodes(db_path: str, user_id: int) -> list[dict]:

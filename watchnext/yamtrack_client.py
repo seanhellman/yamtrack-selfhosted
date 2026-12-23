@@ -81,6 +81,9 @@ def _post_episode_save(session, payload):
     # Putting TLS in front of Yamtrack moves this under Django's Referer
     # check, which the Referer below satisfies only while YAMTRACK_URL is the
     # same origin being served — otherwise it needs CSRF_TRUSTED_ORIGINS.
+    #
+    # A save answers with a redirect to Yamtrack's home page. Following it would
+    # render that whole page on every tap, only to throw it away.
     return session.post(
         f"{BASE_URL}/episode_save",
         data=payload,
@@ -89,18 +92,21 @@ def _post_episode_save(session, payload):
             "Referer": f"{BASE_URL}/",
         },
         timeout=_TIMEOUT,
+        allow_redirects=False,
     )
 
 
 def _on_login_page(resp) -> bool:
+    """Whether this response is the login page, or a redirect to it."""
     # Path only: Django bounces an expired session to
     # /accounts/login/?next=/episode_save, which a match on the whole URL misses.
-    return urlsplit(resp.url).path.rstrip("/").endswith("/accounts/login")
+    url = resp.headers.get("Location") or resp.url
+    return urlsplit(url).path.rstrip("/").endswith("/accounts/login")
 
 
 def _auth_failed(resp) -> bool:
     # login-required middleware redirects unauthenticated POSTs to the login
-    # page (followed to a 200), and a stale CSRF yields a 403.
+    # page, and a stale CSRF yields a 403.
     return resp.status_code == 403 or _on_login_page(resp)
 
 

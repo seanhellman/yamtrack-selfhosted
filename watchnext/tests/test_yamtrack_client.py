@@ -10,7 +10,8 @@ these pin is silent by construction, which is exactly why it needs a test.
 What is pinned: an expired session is recognised however Django dresses the
 bounce (the `?next=` query is what defeated the original check), it costs exactly
 one re-login and one retry, a retry that fails again raises rather than passing
-the failure off as success, and the healthy path stays at one request.
+the failure off as success, and the healthy path stays at one request — the
+redirect a save answers with is read, not followed.
 
 `requests` is stubbed into sys.modules before yamtrack_client is imported, so
 this runs on a bare interpreter with no virtualenv and can never reach the
@@ -35,16 +36,13 @@ assert "yamtrack_client" not in sys.modules and "requests" not in sys.modules, (
 BASE = "http://yamtrack:8000"
 LOGIN_PAGE = '<input name="csrfmiddlewaretoken" value="tok123">'
 
-# What Django's LoginRequiredMiddleware redirects an expired POST to. The query
-# string is the whole point: matching it against the end of the URL fails.
-BOUNCED = BASE + "/accounts/login/?next=/episode_save"
-
 
 class FakeResponse:
-    def __init__(self, url, status_code=200, text=""):
+    def __init__(self, url, status_code=200, text="", location=None):
         self.url = url
         self.status_code = status_code
         self.text = text
+        self.headers = {"Location": location} if location else {}
 
     def raise_for_status(self):
         if self.status_code >= 400:
@@ -53,6 +51,21 @@ class FakeResponse:
 
 class FakeHTTPError(Exception):
     pass
+
+
+def _saved():
+    """What episode_save answers when it worked: a redirect to the home page."""
+    return FakeResponse(BASE + "/episode_save", status_code=302, location="/")
+
+
+def _bounced():
+    """What Django's LoginRequiredMiddleware answers an expired POST with. The
+    query string is the whole point: matching the end of the URL misses it."""
+    return FakeResponse(
+        BASE + "/episode_save",
+        status_code=302,
+        location="/accounts/login/?next=/episode_save",
+    )
 
 
 class FakeSession:
@@ -64,6 +77,7 @@ class FakeSession:
         self.responses = responses
         self.cookies = {}
         self.calls = []
+        self.followed = []  # paths posted to with redirects left on
 
     def _reply(self, method, url):
         call = (method, url[len(BASE):])
@@ -74,8 +88,10 @@ class FakeSession:
     def get(self, url, timeout=None):
         return self._reply("GET", url)
 
-    def post(self, url, data=None, headers=None, timeout=None):
+    def post(self, url, data=None, headers=None, timeout=None, allow_redirects=True):
         resp = self._reply("POST", url)
+        if allow_redirects:
+            self.followed.append(url[len(BASE):])
         # allauth hands back a session cookie only when the login succeeds,
         # which is also when it redirects away from the login page.
         if url.endswith("/accounts/login/") and not resp.url.endswith("/accounts/login/"):
@@ -122,7 +138,7 @@ def _mark():
 
 def test_healthy_mark_posts_once():
     responses = _login_ok()
-    responses[("POST", "/episode_save")] = [FakeResponse(BASE + "/")]
+    responses[("POST", "/episode_save")] = [_saved()]
     session = _install(responses)
 
     _mark()
@@ -133,14 +149,19 @@ def test_healthy_mark_posts_once():
         "healthy mark logs in exactly once",
         len([c for c in session.calls if c == ("POST", "/accounts/login/")]) == 1,
     )
+    check(
+        "a save's redirect is not followed",
+        "/episode_save" not in session.followed,
+        str(session.followed),
+    )
 
 
 def test_expired_session_is_detected_and_retried():
     responses = _login_ok()
     # First POST bounces to the login page; after re-login the retry lands.
     responses[("POST", "/episode_save")] = [
-        FakeResponse(BOUNCED),
-        FakeResponse(BASE + "/"),
+        _bounced(),
+        _saved(),
     ]
     session = _install(responses)
 
@@ -155,7 +176,7 @@ def test_expired_session_is_detected_and_retried():
 def test_bounce_is_not_reported_as_success():
     responses = _login_ok()
     # Yamtrack keeps refusing the session even though the login succeeds.
-    responses[("POST", "/episode_save")] = [FakeResponse(BOUNCED)]
+    responses[("POST", "/episode_save")] = [_bounced()]
     _install(responses)
 
     raised = None
@@ -172,7 +193,7 @@ def test_failed_login_raises():
     responses[("POST", "/accounts/login/")] = [
         FakeResponse(BASE + "/accounts/login/", text=LOGIN_PAGE)
     ]
-    responses[("POST", "/episode_save")] = [FakeResponse(BASE + "/")]
+    responses[("POST", "/episode_save")] = [_saved()]
     session = _install(responses)
 
     raised = None
@@ -192,7 +213,7 @@ def test_csrf_rejection_is_retried():
     responses = _login_ok()
     responses[("POST", "/episode_save")] = [
         FakeResponse(BASE + "/episode_save", status_code=403),
-        FakeResponse(BASE + "/"),
+        _saved(),
     ]
     session = _install(responses)
 

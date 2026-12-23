@@ -9,7 +9,9 @@ a regression in them. It also pins the request contract, which is the part that
 is easy to get subtly wrong: a resolved title is never re-requested, a miss
 re-fetches the season once, a season that keeps not answering is held off by a
 floor, and a show is asked about exactly once — one response answering both
-the platform line and whether the show has finished.
+the platform line and whether the show has finished. Last, a whole page's lookups
+share one time limit, so a TMDB that hangs delays the page by seconds, not
+minutes.
 
 `requests` is stubbed into sys.modules before tmdb is imported, so this runs on a
 bare interpreter with no virtualenv and can never reach the network.
@@ -18,6 +20,9 @@ bare interpreter with no virtualenv and can never reach the network.
 import logging
 import os
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -57,9 +62,12 @@ class FakeRequests:
     def __init__(self):
         self.calls = []
         self.responses = []
+        self.answer = None  # url -> response, for lookups whose order isn't fixed
 
     def get(self, url, headers=None, timeout=None):
         self.calls.append(url)
+        if self.answer:
+            return self.answer(url)
         # No default response: a request a test didn't queue is the bug these
         # tests exist to catch, so it fails loudly instead of being served.
         assert self.responses, f"unexpected TMDB request: {url}"
@@ -127,6 +135,7 @@ def reset(*responses):
     tmdb._show_cache.clear()
     fake_requests.calls = []
     fake_requests.responses = list(responses)
+    fake_requests.answer = None
 
 
 def pass_the_floor():
@@ -683,6 +692,91 @@ def test_no_token_knows_nothing_about_the_show():
         check("no token: the network is unknown", facts.network is None)
         check("no token: nothing ends the series", not facts.is_series_finale(1, 1))
         check("no token: and no request is made", calls() == 0)
+    finally:
+        tmdb._API_TOKEN = token
+
+
+# --- a whole list at once ---------------------------------------------------
+
+def list_facts(wanted, answer, budget=5):
+    """get_list_facts against `answer`, in a pool of its own so a test can wait
+    for stragglers. Returns (facts, seconds taken, function that waits)."""
+    fake_requests.answer = answer
+    real = tmdb._pool, tmdb._LIST_BUDGET
+    tmdb._pool = pool = ThreadPoolExecutor(real[0]._max_workers)
+    tmdb._LIST_BUDGET = budget
+    started = time.monotonic()
+    try:
+        facts = tmdb.get_list_facts(wanted)
+    finally:
+        tmdb._pool, tmdb._LIST_BUDGET = real
+    return facts, time.monotonic() - started, lambda: pool.shutdown(wait=True)
+
+
+def answer_everything(url):
+    return season_payload("One", "Two") if "/season/" in url else show_payload("HBO")
+
+
+def test_list_answers_every_card():
+    reset()
+    wanted = [("10", 1, 1), ("10", 2, 2), ("20", 1, 2)]
+    facts, _, _ = list_facts(wanted, answer_everything)
+    titles = [facts[key][0].title for key in wanted]
+    check("list: every card gets its title", titles == ["One", "Two", "Two"], str(titles))
+    check("list: every card gets its network",
+          all(facts[key][1].network == "HBO" for key in wanted))
+    shows = [c for c in fake_requests.calls if "/season/" not in c]
+    check("list: a show listed twice is asked about once",
+          len(shows) == 2 and calls() == 5, str(fake_requests.calls))
+    list_facts(wanted, answer_everything)
+    check("list: a second render asks nothing", calls() == 5, f"{calls()} calls")
+
+
+def test_list_gives_up_on_a_hung_tmdb():
+    reset(season_payload("Cached"))
+    title("10", 1, 1)  # settled before the outage
+    released = threading.Event()
+
+    def hang(url):
+        released.wait(10)
+        return answer_everything(url)
+
+    fake_requests.calls = []
+    wanted = [("10", 1, 1)] + [(str(n), 1, 1) for n in range(100, 120)]
+    facts, took, drain = list_facts(wanted, hang, budget=0.2)
+    check("hang: the page stops waiting at the budget", took < 2, f"{took:.2f}s")
+    check("hang: a card settled earlier keeps its title",
+          facts[("10", 1, 1)][0].title == "Cached")
+    check("hang: a card never answered has none", facts[("119", 1, 1)][0].title is None)
+    released.set()
+    drain()
+    check("hang: lookups not yet started are dropped, not queued",
+          calls() <= tmdb._pool._max_workers, f"{calls()} calls")
+    check("hang: an answer that came late is kept for the next render",
+          title("100", 1, 1) == "One")
+
+
+def test_list_contains_a_lookup_that_raises():
+    reset()
+
+    def one_bad(url):
+        if "/tv/13/season/" in url:
+            return season_payload(7)  # a name that isn't text
+        return answer_everything(url)
+
+    facts, _, _ = list_facts([("13", 1, 1), ("14", 1, 1)], one_bad)
+    check("list: a lookup that raises costs only its own card",
+          facts[("13", 1, 1)][0].title is None and facts[("14", 1, 1)][0].title == "One")
+
+
+def test_list_without_a_token():
+    reset()
+    token = tmdb._API_TOKEN
+    tmdb._API_TOKEN = None
+    try:
+        facts, _, _ = list_facts([("10", 1, 1)], answer_everything)
+        check("list: no token knows nothing and asks nothing",
+              facts[("10", 1, 1)][0].title is None and calls() == 0)
     finally:
         tmdb._API_TOKEN = token
 
