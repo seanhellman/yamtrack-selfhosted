@@ -6,7 +6,7 @@ Docker Compose deployment for [Yamtrack](https://github.com/FuzzyGrim/Yamtrack),
 
 - Yamtrack + Redis, pinned to a specific image version (never `latest`) for reproducible deploys.
 - SQLite-backed — the database is a single bind-mounted directory (`./db`), making backup and migration a matter of copying a folder rather than managing a separate database server.
-- Runs on Oracle Cloud's Always Free tier (ARM), accessed exclusively over [Tailscale](https://tailscale.com/) — no public inbound ports, no VPS bill.
+- Runs on Oracle Cloud's Always Free tier (ARM), reached through [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/) behind a Cloudflare Access login — no VPN client, no public inbound ports, no VPS bill.
 - Secrets are kept out of the tracked compose file via a git-ignored `.env`.
 - Ships with a small **"Watch Next" companion app** (`watchnext/`) — a separate service that reads Yamtrack's DB to show a TV Time-style list of aired-but-unwatched episodes. See [Watch Next companion app](#watch-next-companion-app).
 
@@ -14,7 +14,7 @@ Docker Compose deployment for [Yamtrack](https://github.com/FuzzyGrim/Yamtrack),
 
 - Docker and Docker Compose (`docker compose`, not the legacy `docker-compose`).
 - `openssl` (to generate the Django secret key).
-- An [Oracle Cloud](https://www.oracle.com/cloud/free/) account and [Tailscale](https://tailscale.com/) if deploying remotely (see below). Neither is needed to run this locally.
+- An [Oracle Cloud](https://www.oracle.com/cloud/free/) account, and a domain on a free [Cloudflare](https://www.cloudflare.com/) account, if deploying remotely (see below). Neither is needed to run this locally.
 
 ## Setup
 
@@ -59,7 +59,7 @@ The image is pinned in `docker-compose.yml` (e.g. `ghcr.io/fuzzygrim/yamtrack:0.
 ./backup.sh
 ```
 
-Takes a **transactionally consistent** snapshot of the live DB over SSH/Tailscale and drops a timestamped archive in `~/yamtrack-backups/`, verified with `PRAGMA integrity_check`. The app can stay running. The DB is WAL-mode, so this uses SQLite's online backup API rather than copying the file — a plain `scp` would silently miss transactions still sitting in the `-wal` sidecar.
+Takes a **transactionally consistent** snapshot of the live DB over SSH and drops a timestamped archive in `~/yamtrack-backups/`, verified with `PRAGMA integrity_check`. The app can stay running. The DB is WAL-mode, so this uses SQLite's online backup API rather than copying the file — a plain `scp` would silently miss transactions still sitting in the `-wal` sidecar.
 
 Runs are manual; scheduling them is not built yet.
 
@@ -84,10 +84,10 @@ Both `ghcr.io/fuzzygrim/yamtrack` and `redis:8-alpine` publish multi-arch images
 3. Convert the account to Pay-As-You-Go billing. You're still charged nothing as long as usage stays within Always Free limits, but this step is required — it exempts the instance from Oracle's idle-instance reclamation policy, which a low-traffic personal app would otherwise likely trigger.
 4. Create a compute instance: shape `VM.Standard.A1.Flex` at 2 OCPU / 12 GB (the full Always Free allocation), running the **aarch64-suffixed** Ubuntu image. The console's create-instance flow has several traps here, from the non-obvious location of the shape sliders to a misleading cost estimate — [ADR-0002](docs/adr/0002-oracle-always-free-over-owned-hardware.md) lists each one and its workaround.
 5. Install Docker and Docker Compose on the instance.
-6. Install Tailscale on the instance and join it to your tailnet.
-7. Clone this repo onto the instance — `docker-compose.yml` alone is not enough, since `build: ./watchnext` needs the whole `watchnext/` directory. Recreate `.env` there directly (don't transfer the file over an insecure channel).
-8. On the instance, `docker compose up -d --wait`, then create your account with the `createsuperuser` command from [Setup](#setup). Reach the app at `http://<tailscale-hostname>:8000` (Tailscale's MagicDNS gives you a memorable hostname automatically — no need to remember an IP).
-9. Once Tailscale access is confirmed working, close public exposure: delete the default security list's SSH (port 22) ingress rule from `0.0.0.0/0`. **Do not detach the instance's public IP to do this** — it is also the outbound path (OCI has no default NAT), so removing it kills outbound connectivity entirely, Tailscale included. Deleting the ingress rule closes public access without that side effect.
+6. Clone this repo onto the instance — `docker-compose.yml` alone is not enough, since `build: ./watchnext` needs the whole `watchnext/` directory. Recreate `.env` there directly (don't transfer the file over an insecure channel).
+7. On the instance, `docker compose up -d --wait`, then create your account with the `createsuperuser` command from [Setup](#setup).
+8. Set up [remote access](#remote-access).
+9. Once SSH through the tunnel is confirmed working, close public exposure: delete the default security list's SSH (port 22) ingress rule from `0.0.0.0/0`. **Do not detach the instance's public IP to do this** — it is also the outbound path (OCI has no default NAT), so removing it kills outbound connectivity entirely, the tunnel included. Deleting the ingress rule closes public access without that side effect.
 
 To migrate existing data rather than starting fresh, stop the stack on the old host, copy the `db/` directory over instead of skipping it, then start the stack on the new host — the same tar-based approach as [Backup / restore](#backup--restore) works for moving between hosts.
 
@@ -99,16 +99,39 @@ To migrate existing data rather than starting fresh, stop the stack on the old h
 
 Pulls on the instance, runs the Watch Next tests there, rebuilds, restarts, and waits for the app to answer before reporting success — then prints the deployed commit, so `git log -1` on the instance answers "is it running what merged?". It refuses to run over unpushed local commits or a hand-edited instance checkout, and rolls the checkout back if a test fails.
 
-### Access from other devices
+### Remote access
 
-Install Tailscale on any device you want access from (Mac, iPhone, etc.) and sign in with the same account — MagicDNS makes the instance reachable by hostname from all of them automatically, no per-device configuration needed.
+Cloudflare Tunnel publishes the apps on your own domain, with a Cloudflare Access login in front. Why this rather than a VPN: [ADR-0015](docs/adr/0015-cloudflare-tunnel-over-tailscale.md). The Zero Trust free plan covers it.
+
+**Do these in order.** Watch Next has no login of its own, so a hostname routed before its Access application exists is open to anyone.
+
+1. In Cloudflare Zero Trust, create a self-hosted Access application for each hostname, each with a policy allowing only your email address:
+
+   | Hostname | Routes to |
+   |---|---|
+   | `yamtrack.yourdomain.com` | `http://localhost:8000` |
+   | `watchnext.yourdomain.com` | `http://localhost:8090` |
+   | `ssh.yourdomain.com` | `ssh://localhost:22` |
+
+2. Add a fourth application for `watchnext.yourdomain.com` with path `static`, and a **Bypass** policy for everyone. Browsers fetch the web app manifest without cookies, so the Home Screen app breaks without this.
+3. Create a tunnel and install `cloudflared` on the instance with the commands the dashboard gives you. It runs as a system service, outside this Compose stack.
+4. Add `URLS=https://yamtrack.yourdomain.com` to `.env` on the instance, then `docker compose up -d`.
+5. Add the three routes from the table to the tunnel.
+6. On the machine you run the scripts from, install `cloudflared` and add this to `~/.ssh/config`. `deploy.sh` and `backup.sh` then work unchanged:
+
+   ```
+   Host martlab
+     ProxyCommand cloudflared access ssh --hostname ssh.yourdomain.com
+   ```
+
+Then open each hostname in a private browser window: all three should show the Access login, never the app.
 
 ## Watch Next companion app
 
 Yamtrack's Home page lists shows that are *in progress*, but doesn't surface a plain "here are the aired episodes you haven't watched yet" list (the thing TV Time did well). `watchnext/` is a small, self-contained companion app that fills that gap — a separate container in this same compose stack, not a fork or modification of Yamtrack.
 
 - **What it shows:** for each in-progress season, the earliest aired episode you haven't watched, with a `+N` count of how many more are backed up behind it, sorted soonest-aired-first, badged `PREMIERE` (season openers), `FINALE` / `SERIES FINALE` (season closers) or `NEW`.
-- **Access:** served on port `8090`, reached over Tailscale exactly like Yamtrack itself — e.g. `http://<tailscale-hostname>:8090`. No new public exposure.
+- **Access:** served on port `8090`, reached through the tunnel like Yamtrack itself — see [Remote access](#remote-access). It has no login of its own, so never expose it without one in front.
 - **Episode titles and finale badges (optional):** with a TMDB API token configured (see below), each row also shows the episode's real title (e.g. `S05E01 · First Light`), and a season's last episode is badged `FINALE` — `SERIES FINALE` on the last episode a show that has ended will ever air. Without a token it degrades gracefully to number-only labels and a `NEW` badge.
 - **Mark as watched (optional):** with Yamtrack credentials configured (see below), each card gets a checkmark that marks that episode watched and drops it off the list.
 - **Reads the DB directly; never writes it.** Writes are rejected by SQLite itself, and the mark-watched action goes through Yamtrack's own HTTP endpoint rather than the database — so the read-only invariant holds even with marking enabled. → [ADR-0004](docs/adr/0004-read-write-mount-with-query-only.md)
@@ -140,7 +163,7 @@ Set `YAMTRACK_PASSWORD` in `watchnext/.env` to enable a checkmark on each card. 
   - `YAMTRACK_PASSWORD` — your Yamtrack password. Required to show the checkmark; if unset, the feature is simply hidden.
   - `YAMTRACK_USERNAME` — optional; defaults to the sole user in the DB.
   - `YAMTRACK_URL` — optional; defaults to `http://yamtrack:8000` (the compose service name).
-- **Don't reuse that password elsewhere.** Enabling this stores it on the instance — git-ignored and Tailscale-only, but stored.
+- **Don't reuse that password elsewhere.** Enabling this stores it on the instance — git-ignored, but stored.
 - **Resilience:** the session is reused across marks and silently re-established if it expires; any failure (bad credentials, Yamtrack unreachable) surfaces as an error banner and never crashes the page.
 
 ### Local development
@@ -171,5 +194,5 @@ Self-contained (stdlib only, builds its own fixture DB, stubs the network — no
 - **Watch Next lists TV only.** Yamtrack tracks movies, anime, manga, games, books, and comics too; the companion app's query covers TV seasons and episodes, and ignores the rest.
 - **No calendar or iCal feed** of upcoming release dates.
 - **No notifications** of any kind.
-- **No public exposure, and no support for adding it.** There is no reverse proxy, TLS, or certificate setup here — access is over Tailscale. Putting a proxy in front requires setting `URLS` in `.env`, or CSRF and OAuth fail with 403s.
+- **No reverse proxy, TLS, or certificate setup.** Cloudflare handles those — see [Remote access](#remote-access). Any other proxy in front also needs `URLS` set in `.env`, or CSRF and OAuth fail with 403s.
 - **Single-user by default.** Watch Next resolves the sole Yamtrack user automatically; with more than one, `WATCHNEXT_USERNAME` has to name the target.
