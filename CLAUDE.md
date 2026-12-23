@@ -22,9 +22,9 @@ Oracle Cloud "Always Free" ARM VM, live since 2026-07-07, reached through Cloudf
 - **Shape:** `VM.Standard.A1.Flex`, Ubuntu 24.04 Minimal **aarch64**. Both `ghcr.io/fuzzygrim/yamtrack` and `redis:8-alpine` are multi-arch and pull natively as arm64 — ARM needs no image or compose changes.
 - **Access:** zero public inbound — the default security list's SSH (port 22) rule from `0.0.0.0/0` was deleted after setup. `cloudflared` runs on the host as a systemd service and dials out; one wildcard Cloudflare Access application (`*.<domain>`) puts a login in front of every subdomain. The domain is deliberately not written down in this public repo.
 - **Never delete or narrow the wildcard Access application.** Watch Next has no login of its own, so an ungated hostname is a public one. The wildcard does not cover the bare domain.
-- **SSH:** `ssh ubuntu@martlab`, where `martlab` is a `Host` block in the Mac's `~/.ssh/config` with a `cloudflared` `ProxyCommand`. Tailscale stays installed on the instance only, as a backup way in (`martlab.taile99e32.ts.net`), with key expiry disabled — otherwise it lapses unnoticed after 180 days. SSH key is `~/.ssh/oracle-yamtrack.key` on the Mac.
-- **`martlab` serves multiple apps**, not only this stack — the host is not yamtrack's alone.
-- **Do not detach the instance's public IP.** It is also the *outbound* path — OCI has no default NAT Gateway — so removing it kills the tunnel and Tailscale alike. → [ADR-0003](docs/adr/0003-close-ingress-not-the-public-ip.md)
+- **SSH:** `ssh ubuntu@martlab`, where `martlab` is a `Host` block in the Mac's `~/.ssh/config` with a `cloudflared` `ProxyCommand`. If the tunnel is down, re-add a port 22 ingress rule in the OCI console, limited to your own IP, SSH to the instance's public IP, and delete the rule afterwards. SSH key is `~/.ssh/oracle-yamtrack.key` on the Mac.
+- **`martlab` currently serves only this stack** — Yamtrack and Watch Next.
+- **Do not detach the instance's public IP.** It is also the *outbound* path — OCI has no default NAT Gateway — so removing it kills the tunnel. → [ADR-0003](docs/adr/0003-close-ingress-not-the-public-ip.md)
 
 ## Where state lives
 
