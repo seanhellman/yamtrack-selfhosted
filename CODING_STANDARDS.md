@@ -41,6 +41,7 @@ Conventions for writing code in this repo. Each rule carries the shortest reason
 - **Check `is_watched` before every save, under `_mark_lock`.** `episode_save` records another viewing each time it is called, so a repeated tap or a tab left open would otherwise log the episode twice.
 - **A mark is not reported watched until the query says the episode left the list.** `episode_save` answers with a redirect whether it saved or bounced to the login page, so the HTTP response alone is weak evidence — an expired session once reported success for a week of marks that saved nothing. `_unconfirmed()` re-queries and fails the request when the episode is still outstanding; deleting it as a redundant read restores a silent failure.
 
+- **`tests/` never leaves the interpreter; anything needing Yamtrack itself goes in `contract/`.** `deploy.sh` runs `tests/` on the instance, so they stay stdlib-only and build their own fixture DB. `contract/run.sh` needs Docker: it has the pinned Yamtrack image build a throwaway database and runs the queries on that.
 
 ## `docker-compose.yml`
 

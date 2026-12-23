@@ -2,11 +2,13 @@
 
 Run: `python watchnext/tests/test_queries.py` (no deps, no live DB, no network).
 
-Why this exists: the query in queries.py is coupled to Yamtrack's DB schema
-(app_season / app_item / events_event.content_number / app_episode). If you bump
-the pinned Yamtrack image and that schema shifts, the query can go silently wrong
-(wrong/stale "watch next" list, no error). This builds a minimal fixture DB and
-asserts the behaviors that matter, so a drift shows up as a failing test here.
+Why this exists: the outstanding-episodes query has edge cases that would go wrong
+silently — a wrong or stale list, no error. This builds a minimal fixture DB and
+asserts the behaviors that matter.
+
+What it can't catch is Yamtrack's schema moving underneath the query: the fixture
+below is this file's own copy of that schema, so it stays as it is whatever a new
+version does. watchnext/contract/ is the check for that.
 """
 
 import os

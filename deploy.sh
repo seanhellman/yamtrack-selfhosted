@@ -18,7 +18,9 @@ cd "$(dirname "$0")"
 ORACLE_HOST="ubuntu@martlab"                # routed by ~/.ssh/config — see docs/adr/0015
 ORACLE_KEY="$HOME/.ssh/oracle-yamtrack.key"
 REMOTE_DIR="/home/ubuntu/yamtrack"
-WATCHNEXT_URL="http://localhost:8090/"
+# The JSON list, not the page: when the query fails the page still answers 200,
+# with an error banner on it, while this answers 500.
+WATCHNEXT_URL="http://localhost:8090/api/episodes"
 
 # `ubuntu` is uid 1001 and deliberately not in the `docker` group, so compose
 # needs sudo. `db/` is owned by opc (uid 1000), which is what `user: "1000:1000"`
@@ -60,10 +62,11 @@ echo "==> Pulling"
 previous="$(remote 'git rev-parse HEAD')"
 remote 'git pull --ff-only'
 
-# 4) Gate the restart on the committed tests. They exist to catch the Yamtrack
-#    schema and TMDB contract drift that a version bump causes, and a deploy is
-#    the moment that bump lands. Stdlib-only, no virtualenv; they stub the
-#    network and build their own fixture DB, so they never touch the live one.
+# 4) Gate the restart on the committed tests. Stdlib-only, no virtualenv; they
+#    stub the network and build their own fixture DB, so they never touch the
+#    live one. That also means they can't see a schema change in a new Yamtrack
+#    version: CI checks that before the merge (watchnext/contract/), and step 6
+#    asks the live app.
 #
 #    A failed gate rolls the checkout back, because the containers are still
 #    built from `$previous` — leaving HEAD ahead of them would make `git log -1`
@@ -86,8 +89,9 @@ remote "$COMPOSE up -d"
 
 # 6) `up -d` returns once containers are *created*, not once they serve, and
 #    `restart: unless-stopped` turns a crash at startup into a silent loop. Poll
-#    until Watch Next actually answers, so a broken image fails the deploy rather
-#    than being reported as one.
+#    until Watch Next actually returns its list, so a broken image, or a query
+#    that no longer fits Yamtrack's schema, fails the deploy rather than being
+#    reported as one.
 echo "==> Verifying"
 if ! remote "for i in \$(seq 1 20); do curl -fsS -o /dev/null $WATCHNEXT_URL && exit 0; sleep 1; done; exit 1"; then
   echo "Error: Watch Next did not answer on $WATCHNEXT_URL after the restart." >&2

@@ -1,0 +1,18 @@
+name: Tests
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # The same loop deploy.sh runs on the instance.
+      - name: Unit tests
+        run: for t in watchnext/tests/test_*.py; do python3 "$t" || exit 1; done
+      - name: Queries against the pinned Yamtrack
+        run: watchnext/contract/run.sh
