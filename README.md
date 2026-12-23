@@ -103,20 +103,20 @@ Pulls on the instance, runs the Watch Next tests there, rebuilds, restarts, and 
 
 Cloudflare Tunnel publishes the apps on your own domain, with a Cloudflare Access login in front. Why this rather than a VPN: [ADR-0015](docs/adr/0015-cloudflare-tunnel-over-tailscale.md). The Zero Trust free plan covers it.
 
-**Do these in order.** Watch Next has no login of its own, so a hostname routed before its Access application exists is open to anyone.
+**Do these in order.** Watch Next has no login of its own, so a hostname routed before step 1 is open to anyone.
 
-1. In Cloudflare Zero Trust, create a self-hosted Access application for each hostname, each with a policy allowing only your email address:
-
-   | Hostname | Routes to |
-   |---|---|
-   | `yamtrack.yourdomain.com` | `http://localhost:8000` |
-   | `watchnext.yourdomain.com` | `http://localhost:8090` |
-   | `ssh.yourdomain.com` | `ssh://localhost:22` |
-
-2. Add a fourth application for `watchnext.yourdomain.com` with path `static`, and a **Bypass** policy for everyone. Browsers fetch the web app manifest without cookies, so the Home Screen app breaks without this.
+1. In Cloudflare Zero Trust, create one self-hosted Access application for `*.yourdomain.com`, with a policy allowing only your email address. It covers every subdomain, including ones you add later, but not the bare `yourdomain.com`.
+2. Add a second application for `watchnext.yourdomain.com` with path `static`, and a **Bypass** policy for everyone. Browsers fetch the web app manifest without cookies, so the Home Screen app breaks without this.
 3. Create a tunnel and install `cloudflared` on the instance with the commands the dashboard gives you. It runs as a system service, outside this Compose stack.
-4. Add `URLS=https://yamtrack.yourdomain.com` to `.env` on the instance, then `docker compose up -d`.
-5. Add the three routes from the table to the tunnel.
+4. Add `URLS=https://yamtrack.yourdomain.com` on its own line in `.env` on the instance, then `docker compose up -d`.
+5. Add these routes to the tunnel:
+
+   | Hostname | Service |
+   |---|---|
+   | `yamtrack.yourdomain.com` | `http://127.0.0.1:8000` |
+   | `watchnext.yourdomain.com` | `http://127.0.0.1:8090` |
+   | `ssh.yourdomain.com` | `ssh://127.0.0.1:22` |
+
 6. On the machine you run the scripts from, install `cloudflared` and add this to `~/.ssh/config`. `deploy.sh` and `backup.sh` then work unchanged:
 
    ```
@@ -124,7 +124,9 @@ Cloudflare Tunnel publishes the apps on your own domain, with a Cloudflare Acces
      ProxyCommand cloudflared access ssh --hostname ssh.yourdomain.com
    ```
 
-Then open each hostname in a private browser window: all three should show the Access login, never the app.
+Then check it in a private browser window: `yamtrack.` and `watchnext.` should show the Access login, never the app, while `watchnext.yourdomain.com/static/icons/icon-120.png` should show the icon.
+
+`cloudflared` does not update itself when installed with `apt`. Upgrading it means restarting it, which drops an SSH session arriving through the tunnel; just reconnect.
 
 ## Watch Next companion app
 

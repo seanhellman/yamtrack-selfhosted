@@ -39,6 +39,7 @@ Conventions for writing code in this repo. Each rule carries the shortest reason
 
 ## `docker-compose.yml`
 
+- **Publish ports on `127.0.0.1` only.** Watch Next has no login of its own, so a port reachable on the network skips the one in front of it. → [ADR-0015](docs/adr/0015-cloudflare-tunnel-over-tailscale.md)
 - **Do not add `cloudflared` as a service here.** Deploys arrive over the tunnel, so recreating it would cut the connection running the deploy. → [ADR-0015](docs/adr/0015-cloudflare-tunnel-over-tailscale.md)
 - **Pin the image to an explicit version, never `latest`.**
 - **`SECRET` comes from `env_file`; everything this deployment sets on every run is inlined under `environment:`.** Upstream's compose inlines `SECRET`; this repo deviates deliberately to keep it out of the tracked file. The rest — `TZ`, `REDIS_URL`, `REGISTRATION` — is committed, so it cannot drift from an untracked `.env` and needs no copy in `.env.example`. → [ADR-0014](docs/adr/0014-registration-closed-in-compose.md) `URLS` is the one exception: it names the domain, which stays out of this public repo. → [ADR-0015](docs/adr/0015-cloudflare-tunnel-over-tailscale.md)

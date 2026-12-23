@@ -20,9 +20,9 @@ This file holds the standing rules and the live operational facts. Settled decis
 Oracle Cloud "Always Free" ARM VM, live since 2026-07-07, reached through Cloudflare Tunnel. → [ADR-0002](docs/adr/0002-oracle-always-free-over-owned-hardware.md), [ADR-0015](docs/adr/0015-cloudflare-tunnel-over-tailscale.md)
 
 - **Shape:** `VM.Standard.A1.Flex`, Ubuntu 24.04 Minimal **aarch64**. Both `ghcr.io/fuzzygrim/yamtrack` and `redis:8-alpine` are multi-arch and pull natively as arm64 — ARM needs no image or compose changes.
-- **Access:** zero public inbound — the default security list's SSH (port 22) rule from `0.0.0.0/0` was deleted after setup. `cloudflared` runs on the host as a systemd service and dials out; `yamtrack.`, `watchnext.` and `ssh.` hostnames each sit behind a Cloudflare Access login. The domain is deliberately not written down in this public repo.
-- **Never add a tunnel route before its Access application exists.** Watch Next has no login of its own, so an ungated route is a public one.
-- **SSH:** `ssh ubuntu@martlab`, where `martlab` is a `Host` block in the Mac's `~/.ssh/config` with a `cloudflared` `ProxyCommand`. Tailscale stays installed on the instance only, as a backup way in (`martlab.taile99e32.ts.net`). SSH key is `~/.ssh/oracle-yamtrack.key` on the Mac.
+- **Access:** zero public inbound — the default security list's SSH (port 22) rule from `0.0.0.0/0` was deleted after setup. `cloudflared` runs on the host as a systemd service and dials out; one wildcard Cloudflare Access application (`*.<domain>`) puts a login in front of every subdomain. The domain is deliberately not written down in this public repo.
+- **Never delete or narrow the wildcard Access application.** Watch Next has no login of its own, so an ungated hostname is a public one. The wildcard does not cover the bare domain.
+- **SSH:** `ssh ubuntu@martlab`, where `martlab` is a `Host` block in the Mac's `~/.ssh/config` with a `cloudflared` `ProxyCommand`. Tailscale stays installed on the instance only, as a backup way in (`martlab.taile99e32.ts.net`), with key expiry disabled — otherwise it lapses unnoticed after 180 days. SSH key is `~/.ssh/oracle-yamtrack.key` on the Mac.
 - **`martlab` serves multiple apps**, not only this stack — the host is not yamtrack's alone.
 - **Do not detach the instance's public IP.** It is also the *outbound* path — OCI has no default NAT Gateway — so removing it kills the tunnel and Tailscale alike. → [ADR-0003](docs/adr/0003-close-ingress-not-the-public-ip.md)
 
