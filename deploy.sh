@@ -15,7 +15,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-ORACLE_HOST="ubuntu@martlab"                # stable MagicDNS name (IP is ephemeral)
+ORACLE_HOST="ubuntu@martlab"                # routed by ~/.ssh/config — see docs/adr/0015
 ORACLE_KEY="$HOME/.ssh/oracle-yamtrack.key"
 REMOTE_DIR="/home/ubuntu/yamtrack"
 WATCHNEXT_URL="http://localhost:8090/"

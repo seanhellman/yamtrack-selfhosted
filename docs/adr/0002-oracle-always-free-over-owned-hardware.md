@@ -1,5 +1,7 @@
 # ADR-0002: Host on Oracle Always Free, reached only via Tailscale
 
+> **Partly superseded.** The access path is now Cloudflare Tunnel — see [ADR-0015](0015-cloudflare-tunnel-over-tailscale.md). The hosting decision stands.
+
 The stack runs on an Oracle Cloud "Always Free" ARM VM rather than on the Mac that first hosted it, self-owned hardware, or a paid VPS. It is the only one of those that gives always-on access from anywhere at $0/month, and Tailscale supplies the access path, so the instance needs no public inbound exposure at all.
 
 The accepted cost is dependence on Oracle continuing to offer the tier, plus the account-level care that requires (Pay-As-You-Go conversion to escape idle-instance reclamation, a budget alert as a spend tripwire). Buying a refurb mini-PC remains possible but has no remaining justification beyond wanting to own the hardware, since remote access is already solved at no cost.

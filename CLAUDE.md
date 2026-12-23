@@ -17,16 +17,18 @@ This file holds the standing rules and the live operational facts. Settled decis
 
 ## The live instance
 
-Oracle Cloud "Always Free" ARM VM, live since 2026-07-07, reached exclusively via Tailscale. → [ADR-0002](docs/adr/0002-oracle-always-free-over-owned-hardware.md)
+Oracle Cloud "Always Free" ARM VM, live since 2026-07-07, reached through Cloudflare Tunnel. → [ADR-0002](docs/adr/0002-oracle-always-free-over-owned-hardware.md), [ADR-0015](docs/adr/0015-cloudflare-tunnel-over-tailscale.md)
 
 - **Shape:** `VM.Standard.A1.Flex`, Ubuntu 24.04 Minimal **aarch64**. Both `ghcr.io/fuzzygrim/yamtrack` and `redis:8-alpine` are multi-arch and pull natively as arm64 — ARM needs no image or compose changes.
-- **Access:** Tailscale-only, zero public inbound — the default security list's SSH (port 22) rule from `0.0.0.0/0` was deleted after setup. Reach it at the MagicDNS name `martlab` (`martlab.taile99e32.ts.net`), never the raw Tailscale IP, which is ephemeral. SSH key is `~/.ssh/oracle-yamtrack.key` on the Mac.
-- **`martlab` serves multiple apps**, not only this stack — the host is not yamtrack's alone.
-- **Do not detach the instance's public IP.** It is also the *outbound* path — OCI has no default NAT Gateway — so removing it kills Tailscale entirely. → [ADR-0003](docs/adr/0003-close-ingress-not-the-public-ip.md)
+- **Access:** zero public inbound — the default security list's SSH (port 22) rule from `0.0.0.0/0` was deleted after setup. `cloudflared` runs on the host as a systemd service and dials out; one wildcard Cloudflare Access application (`*.<domain>`) puts a login in front of every subdomain. The domain is deliberately not written down in this public repo.
+- **Never delete or narrow the wildcard Access application.** Watch Next has no login of its own, so an ungated hostname is a public one. The wildcard does not cover the bare domain.
+- **SSH:** `ssh ubuntu@martlab`, where `martlab` is a `Host` block in the Mac's `~/.ssh/config` with a `cloudflared` `ProxyCommand`. If the tunnel is down, re-add a port 22 ingress rule in the OCI console, limited to your own IP, SSH to the instance's public IP, and delete the rule afterwards. SSH key is `~/.ssh/oracle-yamtrack.key` on the Mac.
+- **`martlab` currently serves only this stack** — Yamtrack and Watch Next.
+- **Do not detach the instance's public IP.** It is also the *outbound* path — OCI has no default NAT Gateway — so removing it kills the tunnel. → [ADR-0003](docs/adr/0003-close-ingress-not-the-public-ip.md)
 
 ## Where state lives
 
-- **`.env` exists only on the instance**, regenerated there directly and never transferred from the Mac. Holds `SECRET` and nothing else.
+- **`.env` exists only on the instance**, regenerated there directly and never transferred from the Mac. Holds `SECRET` and `URLS`, nothing else.
 - **The live DB exists only on the instance**, at `~/yamtrack/db/db.sqlite3`. `db/` is absent on the Mac; Compose would recreate it as an empty bind mount if the stack were ever run here.
 - **`backup.sh` runs on the Mac** and pulls a WAL-consistent, integrity-checked snapshot to `~/yamtrack-backups/`. It uses SQLite's online backup API over SSH rather than copying the file — a plain `scp db.sqlite3` would silently miss uncheckpointed `-wal` data. Still manual → [#1](https://github.com/seanhellman/yamtrack-selfhosted/issues/1).
 
@@ -61,7 +63,7 @@ A small Flask app that reads Yamtrack's SQLite DB to render a TV Time-style list
 ## Gotchas
 
 - `env_file: .env` is required by Compose, not optional — a missing `.env` fails `docker compose up` immediately. Regenerate it from `.env.example` before first run: `SECRET=$(openssl rand -base64 48)`.
-- Adding a reverse proxy in front of this needs `URLS=https://<public-origin>` in `.env`, or CSRF/OAuth break with 403s.
+- `URLS=https://<yamtrack-hostname>` must be in the instance's `.env`, or logging in over the tunnel fails with a CSRF 403.
 
 ## Agent skills
 

@@ -14,8 +14,10 @@ services:
       - REGISTRATION=False
     volumes:
       - ./db:/yamtrack/db
+    # Loopback only: the tunnel runs on this host, and its login is the only way in.
+    # See docs/adr/0015-cloudflare-tunnel-over-tailscale.md.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
 
   redis:
     container_name: yamtrack-redis
@@ -47,7 +49,7 @@ services:
     volumes:
       - ./db:/yamtrack/db
     ports:
-      - "8090:8090"
+      - "127.0.0.1:8090:8090"
 
 volumes:
   redis_data:
